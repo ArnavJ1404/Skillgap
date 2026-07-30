@@ -8,7 +8,7 @@ agent_optimizer.py — SkillBridge v2 Agentic Engine
   3. generate_roadmap       — 4-week plan grounded in real course data
   4. chat_coach             — always-on Coach Bridge conversational advisor
 
-Uses raw HTTP requests only. Works with Gemini and OpenAI keys.
+Uses the google-genai SDK. Works exclusively with Gemini keys.
 """
 
 import os  # os is used for interacting with the file system (building absolute paths)

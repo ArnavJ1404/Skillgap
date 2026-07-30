@@ -85,14 +85,14 @@ In an interview, explain that you explicitly moved away from a "One-Prompt-Fits-
 
 If the interviewer asks about the technical complexity of the project, bring up these specific architectural decisions:
 
-### "I avoided vendor lock-in by building a flexible LLM Router."
-> "I didn't hardcode a single API. I built an `AgenticCareerCoach` class that checks the prefix of the API key provided. If it starts with `sk-`, it routes the HTTP requests to OpenAI. If it's `gsk_`, it routes to Groq's Llama models. Otherwise, it uses Google Gemini. This makes the architecture resilient and provider-agnostic."
+### "I utilized Gemini's native JSON enforcement."
+> "Traditionally, getting structured data out of LLMs is messy and requires complex Regex to strip away markdown code blocks. Instead of writing brittle parsing logic, I configured the Gemini GenAI SDK by passing `response_mime_type=\"application/json\"` into the `GenerateContentConfig`. This forces the model at the API level to return a clean, structured JSON object, completely eliminating parsing crashes."
 
 ### "I built a lightweight RAG system without a Vector Database."
 > "Traditionally, RAG requires spinning up a vector database like Pinecone or ChromaDB. Because my career datasets (jobs and courses) easily fit into RAM, I built an in-memory RAG engine using Pandas. I wrote custom scoring functions (`score_row`) that rapidly string-match the candidate's skills against the CSV data. It's infinitely cheaper, faster, and easier to deploy than a full vector database."
 
 ### "I built an internal fallback chain to handle rate limits."
-> "When relying on external APIs, rate limits (HTTP 429) are inevitable. In my `_call_llm` method, I implemented a fallback array. If `gemini-2.5-flash-lite` crashes or times out, the system automatically catches the exception and retries the prompt using a slightly heavier model. It ensures the user never sees a broken app just because a server was busy."
+> "When relying on external APIs, rate limits (HTTP 429) are inevitable. In my `_call_llm` method, I implemented a fallback array (`models_to_try`). If `gemini-2.5-flash-lite` crashes or times out, the system automatically catches the exception and retries the prompt using a slightly heavier model. It ensures the user never sees a broken app just because a server was busy."
 
 ### "I completely hijacked Streamlit's default UI."
 > "Streamlit is great for data apps, but it often looks like a basic script. I injected over 300 lines of custom CSS to completely override the DOM. I hid the default headers, imported custom Google Fonts (Lora and Inter), built dynamic SVG Semicircle Donut gauges for the skill match percentage, and designed a custom interactive timeline flowchart purely in HTML/CSS."
@@ -107,5 +107,5 @@ If the interviewer asks about the technical complexity of the project, bring up 
 **Q: How do you prevent the LLM from hallucinating bad advice?**
 **A:** "Three ways: First, the multi-agent design limits the scope of what any single LLM has to think about. Second, the RAG implementation physically restricts the LLM by saying 'Only recommend courses from this specific list'. Third, I set the model `temperature` to 0.3 in the API calls, making the outputs highly analytical, deterministic, and grounded rather than creative."
 
-**Q: What happens if the LLM fails to output valid JSON for the roadmap?**
-**A:** "I built a `_safe_json()` fallback mechanism. LLMs often wrap JSON in markdown code blocks like ` ```json `. My regex cleaner strips those out. If the `json.loads()` still fails, the function catches the exception and returns a hardcoded, safe default dictionary structure. This guarantees the Python frontend will never crash trying to parse a broken key."
+**Q: How do you guarantee the LLM outputs valid JSON for the roadmap and scorecard?**
+**A:** "Instead of trying to parse the LLM's text output using Regular Expressions (which often breaks if the LLM hallucinates markdown like ` ```json `), I used the Gemini SDK's built-in schema enforcement. By explicitly setting the `response_mime_type` to `application/json` in the API call configuration, the model is physically restricted to returning valid JSON strings. I wrap the parsing step in a simple try-except block so that if a catastrophic failure occurs, the app gracefully falls back to a dummy dictionary structure rather than crashing the Python frontend."
