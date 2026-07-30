@@ -16,3 +16,4 @@ venv/
 
 # Do NOT ignore the database! The app needs it.
 !database/skill_gap.db
+.env
