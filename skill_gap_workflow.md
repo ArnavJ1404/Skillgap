@@ -4,7 +4,7 @@
 
 ---
 
-## 1. The Multi-Agent Pipeline Architecture
+## 1. The Multi-Agent Pipeline Architecture (High Level)
 
 ```mermaid
 flowchart TD
@@ -58,26 +58,51 @@ flowchart TD
 
 ---
 
-## 2. Deep Dive: How the 4 Agents Work
+## 2. Chronological Order of Code Execution (Step-by-Step)
 
-In an interview, explain that you explicitly moved away from a "One-Prompt-Fits-All" approach. By splitting the task into 4 agents, you reduced LLM token limits, prevented context overflow, and drastically improved accuracy.
+If an interviewer asks you to walk them through exactly what happens line-by-line when a user visits your app, use this detailed breakdown:
 
-### Agent 1: The Full-Story Extractor
-*   **The Problem:** Standard parsers just look for keywords (e.g., "Python").
-*   **The Solution:** You built a prompt that forces the LLM to read the resume holistically, extracting not just skills, but *Leadership, Extracurriculars, and Impact*. 
-*   **Engineering detail:** You enforced **JSON Mode** (`json_mode=True`) and wrote a custom `_safe_json()` regex function to strip out markdown code blocks. This guarantees the frontend won't crash when trying to parse the LLM's output.
+### Phase 1: App Boot-Up (`app.py`)
+1. **CSS Injection:** Streamlit starts executing `app.py` from top to bottom. The first thing it does is read `assets/index.css` and injects over 300 lines of custom CSS into the browser DOM using `st.markdown(unsafe_allow_html=True)`. This hides Streamlit's default headers and applies our premium beige/brown theme.
+2. **Session State Initialization:** The app checks `st.session_state` to see if variables like `profile`, `scorecard`, `roadmap`, and `coach_history` exist. Since this is a fresh load, it initializes them to `None` or `[]`. This memory block is what prevents the app from losing data when the user types in the chatbox later.
+3. **Sidebar Configuration:** The code renders the sidebar UI elements. It grabs the `GEMINI_API_KEY` from the `.env` file (checking if it exists via defensive programming). Then, it renders the file uploader for the PDF, the multi-select boxes for Target Companies, and the dropdown for the Prep Timeline.
 
-### Agent 2: The Scorecard Generator (RAG)
-*   **The Problem:** LLMs give overly optimistic, generic scores (e.g., "9/10 for everyone").
-*   **The Solution:** Before Agent 2 scores the candidate, your script reads `job_postings.csv` (RAG). If the user selected "McKinsey", your Pandas engine dynamically searches the CSV for McKinsey job descriptions and injects the actual text into the LLM prompt. The LLM is forced to grade the candidate *against the real hiring bar*.
+### Phase 2: The Trigger (User Clicks "Run Full Analysis")
+1. **Health Check:** Once the user clicks the button, `app.py` first calls `coach_obj.check_health()`. This hits the `agent_optimizer.py` file, sending a tiny 1-word "Ping" to the Gemini API. If the API is down or rate-limited, it fails gracefully right away instead of crashing mid-analysis.
+2. **PDF Extraction (`resume_parser.py`):** The raw bytes of the uploaded PDF are sent to `extract_text_from_pdf()`. This function wraps the bytes in an `io.BytesIO` stream, uses `pypdf.PdfReader` to loop through every page, and glues all the text together into one massive string.
 
-### Agent 3: The Roadmap Generator (RAG)
-*   **The Problem:** LLMs invent fake courses or give vague advice like "Learn SQL".
-*   **The Solution:** The script looks at the candidate's missing skills, searches the local `courses.csv` dataset, and finds the top 12 actual, real-world courses (from Coursera, edX, etc.). It injects these into Agent 3's prompt, forcing the LLM to build a realistic 4-week timeline using real course names.
+### Phase 3: The Multi-Agent Engine Runs (`agent_optimizer.py`)
+Now, `app.py` sequentially calls the 3 primary agents:
 
-### Agent 4: The Conversational Career Coach
-*   **The Problem:** Chatbots forget who you are when the page refreshes.
-*   **The Solution:** You utilized Streamlit's `st.session_state` to build a persistent memory block. Every time the user sends a message, Agent 4 receives the *entire candidate profile*, the *target companies*, and the *last 8 chat messages*. It also dynamically switches personas (e.g., if the user wants Consulting, the bot switches to teaching Case Frameworks; if Product, it teaches Root-Cause Analysis).
+1. **Agent 1 (Full-Story Extractor):**
+   - `app.py` calls `coach_obj.extract_full_profile(resume_text)`.
+   - The LLM receives a strict system prompt to read the raw text and extract skills, leadership, and projects. It enforces `response_mime_type="application/json"` to ensure Gemini returns structured data, completely bypassing the need for messy Regex text parsing.
+   - `app.py` saves the returned dictionary into `st.session_state.profile`.
+
+2. **Agent 2 (Scorecard Generator + RAG):**
+   - `app.py` calls `coach_obj.generate_scorecard()`.
+   - **RAG Step:** Before talking to Gemini, the code executes `_load_job_context()`. This loads `job_postings.csv` into a Pandas DataFrame. It searches the text for the user's selected target companies, grabs the best matching Job Descriptions, and formats them into a string.
+   - The LLM is prompted with both the candidate's JSON profile and the real-world Job Descriptions. It scores the candidate on 5 axes (Technical Depth, Leadership, etc.).
+   - `app.py` saves this to `st.session_state.scorecard`.
+
+3. **Agent 3 (Roadmap Generator + RAG):**
+   - `app.py` calls `coach_obj.generate_roadmap()`.
+   - **RAG Step:** The code executes `_load_course_context()`. It loads `courses.csv` into Pandas, creates a custom `score_row` function, and does string-matching against the candidate's skills to find the most relevant real-world courses.
+   - Gemini uses this course context to generate a structured 4-week timeline.
+   - `app.py` saves this to `st.session_state.roadmap`.
+
+### Phase 4: Dynamic UI Rendering (`app.py`)
+Now that the agents have generated the data, Streamlit draws it on the screen:
+1. **Audit Dashboard:** Uses Streamlit columns and metric cards to display the raw profile (CGPA, extracted skills).
+2. **Scorecard Visualization:** Iterates through the Agent 2 JSON output. For each axis (e.g., Technical Depth), it executes custom HTML/SVG code to draw a dynamic Semicircle Donut Chart that physically fills up based on the score (0-100).
+3. **Interactive Timeline:** Iterates through the Agent 3 JSON output to render the roadmap as a vertical flowchart using custom CSS classes (`timeline-container`, `timeline-item`).
+
+### Phase 5: Agent 4 (The Always-On Career Coach)
+1. At the very bottom of `app.py`, a `st.chat_input()` box waits for the user.
+2. When the user types a question, it appends the message to `st.session_state.coach_history`.
+3. It triggers `coach_obj.chat_coach()`. This function builds a massive "Memory Block" prompt containing the candidate's profile, the target roles, and the last 8 messages.
+4. Gemini responds dynamically. If the user is applying for Consulting, the prompt instructs Gemini to switch personas and teach "Case Frameworks". If Product, it switches to "Root-Cause Analysis".
+5. The response is appended to the UI without forcing the whole page (and the first 3 agents) to re-run, thanks to Streamlit session states.
 
 ---
 
@@ -109,3 +134,6 @@ If the interviewer asks about the technical complexity of the project, bring up 
 
 **Q: How do you guarantee the LLM outputs valid JSON for the roadmap and scorecard?**
 **A:** "Instead of trying to parse the LLM's text output using Regular Expressions (which often breaks if the LLM hallucinates markdown like ` ```json `), I used the Gemini SDK's built-in schema enforcement. By explicitly setting the `response_mime_type` to `application/json` in the API call configuration, the model is physically restricted to returning valid JSON strings. I wrap the parsing step in a simple try-except block so that if a catastrophic failure occurs, the app gracefully falls back to a dummy dictionary structure rather than crashing the Python frontend."
+
+**Q: Why didn't you use LangChain or LangGraph to build the agents?**
+**A:** "I specifically avoided LangChain to build this from first principles. LangChain introduces heavy abstraction layers that hide the actual API mechanics and increase dependency bloat. Furthermore, LangGraph is designed for complex, cyclic autonomous agents. My architecture is a strict, highly controlled linear DAG (Directed Acyclic Graph): Upload → Extract → RAG → Output. Orchestrating this via standard Python methods inside a class is much faster, more transparent, and less prone to breaking than forcing it into a heavy graph framework."
